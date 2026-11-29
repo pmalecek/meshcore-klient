@@ -1133,6 +1133,11 @@
             if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180 || arg.lat === '' || arg.lon === '') { throw err('Neplatná poloha'); }
             return { what: 'nastavení polohy', cli: ['set lat ' + la.toFixed(6), 'set lon ' + lo.toFixed(6)] };
         }
+        if (c === 'custom') {
+            var line = String(arg || '').trim();
+            if (!line || new TextEncoder().encode(line).length > 160 || /[\x00-\x1f\x7f]/.test(line)) { throw err('Příkaz musí mít 1–160 bajtů a jen jeden řádek'); }
+            return { what: line, cli: [line] };
+        }
         throw err('Neplatný příkaz');
     }
 

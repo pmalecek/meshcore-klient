@@ -127,6 +127,13 @@ function remoteCommands(string $cmd, mixed $arg): array
                 out(['error' => 'Neplatná poloha'], 400);
             }
             return ['what' => 'nastavení polohy', 'cli' => [sprintf('set lat %.6f', (float) $lat), sprintf('set lon %.6f', (float) $lon)]];
+        case 'custom':
+            // vlastní CLI příkaz (např. „get radio“, „set tx 20“, „neighbors“) – jeden řádek
+            $line = trim((string) $arg);
+            if ($line === '' || strlen($line) > 160 || preg_match('/[\x00-\x1f\x7f]/', $line)) {
+                out(['error' => 'Příkaz musí mít 1–160 bajtů a jen jeden řádek'], 400);
+            }
+            return ['what' => $line, 'cli' => [$line]];
     }
     out(['error' => 'Neplatný příkaz'], 400);
 }

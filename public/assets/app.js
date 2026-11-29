@@ -3181,6 +3181,21 @@
     // Vzdálená správa (stav, advert) – heslo jen volitelně v sessionStorage, na server se neukládá
     function rcPwKey(pk) { return 'mc.rcpw.' + pk; }
 
+    // naposledy použité vlastní příkazy vzdálené správy (pro výběr v poli)
+    function rcCustomHistory() {
+        try { return JSON.parse(localStorage.getItem('mc_rc_custom') || '[]') || []; } catch (e) { return []; }
+    }
+    function rcRememberCustom(line) {
+        var h = rcCustomHistory().filter(function (x) { return x !== line; });
+        h.unshift(line);
+        try { localStorage.setItem('mc_rc_custom', JSON.stringify(h.slice(0, 15))); } catch (e) { /* nedostupné */ }
+        rcFillCustomList();
+    }
+    function rcFillCustomList() {
+        var $l = $('#rc-custom-list').empty();
+        rcCustomHistory().forEach(function (x) { $('<option>').attr('value', x).appendTo($l); });
+    }
+
     function remotePanelHtml() {
         return '<h6 class="mt-3">Vzdálená správa</h6>' +
             '<div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-key"></i></span>' +
@@ -3196,13 +3211,19 @@
             '<div class="input-group input-group-sm mt-2">' +
             '<select class="form-select" id="rc-cmd" style="max-width:14rem">' +
             '<option value="ver">Verze firmwaru</option><option value="clock sync">Synchronizovat čas</option>' +
-            '<option value="name">Přejmenovat…</option><option value="latlon">Nastavit polohu…</option><option value="reboot">Restart (reboot)</option></select>' +
+            '<option value="name">Přejmenovat…</option><option value="latlon">Nastavit polohu…</option><option value="reboot">Restart (reboot)</option>' +
+            '<option value="custom">Vlastní příkaz…</option></select>' +
             '<button type="button" class="btn btn-outline-secondary rc-btn" data-cmd="_sel"><i class="bi bi-play me-1"></i>Odeslat</button></div>' +
             '<div class="mt-2 d-none" id="rc-arg-name"><input type="text" class="form-control form-control-sm" id="rc-name" maxlength="31" placeholder="Nové jméno uzlu"></div>' +
             '<div class="mt-2 d-none" id="rc-arg-pos"><div class="input-group input-group-sm">' +
             '<input type="text" class="form-control" id="rc-lat" placeholder="Zeměpisná šířka (50.0755)" inputmode="decimal">' +
             '<input type="text" class="form-control" id="rc-lon" placeholder="Délka (14.4378)" inputmode="decimal">' +
             '<button type="button" class="btn btn-outline-secondary" id="rc-gps" title="Moje poloha z prohlížeče"><i class="bi bi-crosshair"></i></button></div></div>' +
+            '<div class="mt-2 d-none" id="rc-arg-custom"><input type="text" class="form-control form-control-sm font-monospace" id="rc-custom" maxlength="160" ' +
+                'list="rc-custom-list" placeholder="např. get radio, set tx 20, neighbors" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+                '<datalist id="rc-custom-list"></datalist>' +
+                '<div class="form-text">Příkaz CLI repeateru / room serveru, jak by se psal do konzole (bez lomítka). Uzel ho provede jen adminovi. ' +
+                'Enter = odeslat, šipkou dolů naposledy použité.</div></div>' +
             '<div class="small mt-2" id="rc-out"></div><div id="rc-status"></div>';
     }
 
@@ -3234,6 +3255,8 @@
         $('#rc-cmd').on('change', function () {
             $('#rc-arg-name').toggleClass('d-none', this.value !== 'name');
             $('#rc-arg-pos').toggleClass('d-none', this.value !== 'latlon');
+            $('#rc-arg-custom').toggleClass('d-none', this.value !== 'custom');
+            if (this.value === 'custom') { $('#rc-custom').trigger('focus'); }
         });
         $('#rc-gps').on('click', function () {
             if (!navigator.geolocation) { toast('Prohlížeč neumí zjistit polohu.', 'warning'); return; }
@@ -3241,12 +3264,23 @@
                 $('#rc-lat').val(p.coords.latitude.toFixed(6)); $('#rc-lon').val(p.coords.longitude.toFixed(6));
             }, function () { toast('Polohu se nepodařilo zjistit.', 'warning'); }, { enableHighAccuracy: true, timeout: 15000 });
         });
+        rcFillCustomList();
+        $('#rc-custom').on('keydown', function (e) {
+            if (e.key === 'Enter') { e.preventDefault(); $('.rc-btn[data-cmd="_sel"]').trigger('click'); }
+        });
         $('.rc-btn').on('click', function () {
             var cmd = $(this).attr('data-cmd'), pw = $('#rc-pw').val(), status = cmd === 'status', arg = null;
             if (cmd === '_sel') {
                 cmd = $('#rc-cmd').val();
                 if (cmd === 'name') { arg = $.trim($('#rc-name').val()); if (!arg) { toast('Zadej nové jméno.', 'warning'); return; } }
                 if (cmd === 'latlon') { arg = { lat: $.trim($('#rc-lat').val()).replace(',', '.'), lon: $.trim($('#rc-lon').val()).replace(',', '.') }; }
+                if (cmd === 'custom') {
+                    arg = $.trim($('#rc-custom').val());
+                    if (!arg) { toast('Zadej příkaz.', 'warning'); return; }
+                    if (/^(reboot|erase|start ota|set (password|guest\.password|prv\.key))\b/i.test(arg) &&
+                        !confirm('Opravdu poslat uzlu „' + d.name + '“ příkaz „' + arg + '“?')) { return; }
+                    rcRememberCustom(arg);
+                }
                 var q = { 'reboot': 'Restartovat uzel „' + d.name + '“? Na chvíli přestane přeposílat pakety.',
                     'name': 'Přejmenovat uzel „' + d.name + '“ na „' + arg + '“? Nové jméno se ostatním ukáže po dalším advertu.',
                     'latlon': 'Nastavit uzlu „' + d.name + '“ polohu ' + (arg && arg.lat) + ', ' + (arg && arg.lon) + '?',
@@ -3275,7 +3309,7 @@
                     return;
                 }
                 var msg = '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Příkaz „' + esc(r.what) + '“ odeslán.</span>' +
-                    (r.reply ? '<div class="mt-1">Odpověď uzlu: <code>' + esc(r.reply) + '</code></div>'
+                    (r.reply ? '<div class="mt-1">Odpověď uzlu:</div><pre class="small mb-0 mt-1 p-2 bg-body-tertiary rounded" style="white-space:pre-wrap">' + esc(r.reply) + '</pre>'
                         : ' <span class="text-body-secondary">' + (S.ble ? 'Uzel zatím neodpověděl (odpověď může přijít později jako upozornění).'
                             : 'Uzel zatím neodpověděl – odpověď se případně objeví v chatu s uzlem.') + '</span>');
                 if (r.admin === false) {
