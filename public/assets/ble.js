@@ -1492,6 +1492,11 @@
                 return syncContacts().then(function () { return { ok: true, result: r, conversations: conversations() }; });
             });
         },
+        'GET card_contacts': function () {
+            return { contacts: D.contacts.filter(function (c) { return c.publicKey && c.publicKey.length === 64; })
+                .map(function (c) { return { pk: c.publicKey, type: c.type || 1, name: c.name || '' }; })
+                .sort(function (a, b) { return a.name.localeCompare(b.name, 'cs'); }) };
+        },
         'GET card_lookup': function (p) {
             var pk = String(p.pk || '').toLowerCase(), pk12 = pk.slice(0, 12), c = contactFull(pk12), d = D.discovered[pk12];
             return {

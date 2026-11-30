@@ -1575,6 +1575,8 @@
         var tracked = isTracked(c.pk);
         html += '<div class="d-flex flex-wrap gap-2 mt-3"><button type="button" class="btn btn-outline-secondary btn-sm" id="info-path">' +
             '<i class="bi bi-signpost-2 me-1"></i>Cesta…</button>' + traceButton(c.pk) +
+            '<button type="button" class="btn btn-outline-secondary btn-sm" id="info-card" title="Zkopírovat vizitku do schránky (vložíš ji do zprávy komukoli)">' +
+                '<i class="bi bi-person-vcard me-1"></i>Vizitka</button>' +
             (canTrack() ? '<button type="button" class="btn btn-sm ' + (tracked ? 'btn-outline-danger' : 'btn-outline-primary') + '" id="info-track">' +
                 '<i class="bi ' + (tracked ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (tracked ? 'Nesledovat' : 'Sledovat') + '</button>' : '') + '</div>' +
             (canTrack() && !tracked ? '<div class="small text-body-secondary mt-1">Sledování: server se uzlu jednou za ' + (S.trackInterval || 30) + ' min zeptá na ' +
@@ -1583,6 +1585,19 @@
         if (remote) { html += remotePanelHtml(); }
         showModal(c.name, html);
         if (remote) { initRemote({ pk: c.pk, name: c.name }); }
+        $('#info-card').on('click', function () {
+            loadCardContacts().done(function (list) {
+                var hit = list.filter(function (x) { return x.pk.indexOf(String(c.pk).toLowerCase()) === 0; })[0];
+                if (!hit) { toast('Celý veřejný klíč kontaktu klient nezná – vizitku nejde sestavit.', 'warning'); return; }
+                var t = cardText(hit.pk, hit.type, hit.name);
+                var done = function () { toast('Vizitka zkopírována – vlož ji do zprávy', 'success'); };
+                if (navigator.clipboard && window.isSecureContext) {
+                    navigator.clipboard.writeText(t).then(done, function () { prompt('Vizitka (zkopíruj):', t); });
+                } else {
+                    prompt('Vizitka (zkopíruj):', t);
+                }
+            }).fail(function (xhr) { toast(errText(xhr), 'danger'); });
+        });
         $('#info-track').on('click', function () {
             var $b = $(this).prop('disabled', true);
             setTracking(c.pk, !tracked, function () { showContactInfo(c); }, function () { $b.prop('disabled', false); });
@@ -3772,6 +3787,54 @@
         var la = (+lat).toFixed(5), lo = (+lon).toFixed(5);
         return '📍 ' + la + ',' + lo + ' https://osm.org/?mlat=' + la + '&mlon=' + lo + '&zoom=15';
     }
+    // vizitka ve formátu <veřejný klíč:typ:jméno> (stejný jako aplikace MeshCore)
+    function cardText(pk, type, name) {
+        return '<' + String(pk).toLowerCase() + ':' + (type || 1) + ':' + String(name || '').replace(/[<>\n]/g, '').slice(0, 64) + '>';
+    }
+    function loadCardContacts() {
+        return api('card_contacts').then(function (r) { return r.contacts || []; });
+    }
+    // výběr kontaktu, room serveru nebo repeateru a vložení jeho vizitky do zprávy
+    function pickCardContact() {
+        var TYPE_ICON = { 1: 'bi-person', 2: 'bi-broadcast-pin', 3: 'bi-people', 4: 'bi-thermometer-half' };
+        showModal('Sdílet vizitku',
+            '<input type="search" class="form-control form-control-sm mb-2" id="cp-q" placeholder="Hledat podle jména…" autocomplete="off">' +
+            '<div class="btn-group btn-group-sm mb-2 flex-wrap" id="cp-types">' +
+            '<button type="button" class="btn btn-outline-secondary active" data-t="">Vše</button>' +
+            '<button type="button" class="btn btn-outline-secondary" data-t="1">Lidé</button>' +
+            '<button type="button" class="btn btn-outline-secondary" data-t="3">Room servery</button>' +
+            '<button type="button" class="btn btn-outline-secondary" data-t="2">Repeatery</button></div>' +
+            '<div class="list-group list-group-flush" id="cp-list" style="max-height:55vh;overflow:auto">' +
+            '<div class="small text-body-secondary p-2"><span class="spinner-border spinner-border-sm me-1"></span>Načítám kontakty…</div></div>');
+        var all = [], type = '';
+        function render() {
+            var q = $.trim($('#cp-q').val()).toLowerCase(), $l = $('#cp-list').empty(), n = 0;
+            all.forEach(function (c) {
+                if (type && String(c.type) !== type) { return; }
+                if (q && c.name.toLowerCase().indexOf(q) < 0 && c.pk.indexOf(q) !== 0) { return; }
+                n++;
+                $('<button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2">').attr('data-pk', c.pk)
+                    .append($('<i class="bi">').addClass(TYPE_ICON[c.type] || 'bi-person'))
+                    .append($('<span class="flex-grow-1 text-truncate">').text(c.name || c.pk.slice(0, 12)))
+                    .append($('<span class="small text-body-secondary font-monospace">').text(c.pk.slice(0, 8)))
+                    .appendTo($l);
+            });
+            if (!n) { $l.html('<div class="small text-body-secondary p-2">Nic nenalezeno.</div>'); }
+        }
+        loadCardContacts().done(function (list) { all = list; render(); $('#cp-q').trigger('focus'); })
+            .fail(function (xhr) { $('#cp-list').html('<div class="small text-danger p-2">' + esc(errText(xhr)) + '</div>'); });
+        $('#cp-q').on('input', render);
+        $('#cp-types').on('click', 'button', function () {
+            $(this).addClass('active').siblings().removeClass('active'); type = $(this).attr('data-t'); render();
+        });
+        $('#cp-list').on('click', '[data-pk]', function () {
+            var pk = $(this).attr('data-pk'), c = all.filter(function (x) { return x.pk === pk; })[0];
+            if (!c) { return; }
+            bootstrap.Modal.getOrCreateInstance('#info-modal').hide();
+            insertText(cardText(c.pk, c.type, c.name));
+        });
+    }
+
     function selfInfo() {
         if (S.selfInfo) { return $.Deferred().resolve(S.selfInfo).promise(); }
         return api('self_info').then(function (r) { S.selfInfo = r.self; return r.self; });
@@ -3788,9 +3851,10 @@
             }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
             return;
         }
+        if (what === 'card-contact') { pickCardContact(); return; }
         selfInfo().done(function (si) {
             if (what === 'card') {
-                insertText('<' + si.public_key + ':' + (si.type || 1) + ':' + String(si.name || '').replace(/[<>\n]/g, '').slice(0, 64) + '>');
+                insertText(cardText(si.public_key, si.type || 1, si.name));
             } else if (si.lat != null && si.lon != null) {
                 insertText(posText(si.lat, si.lon));
             } else {

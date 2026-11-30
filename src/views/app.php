@@ -193,6 +193,7 @@
                     </button>
                     <ul class="dropdown-menu" id="share-menu">
                         <li><button type="button" class="dropdown-item" data-share="card"><i class="bi bi-person-vcard me-2"></i>Moje vizitka</button></li>
+                        <li><button type="button" class="dropdown-item" data-share="card-contact"><i class="bi bi-person-lines-fill me-2"></i>Vizitka kontaktu / room serveru…</button></li>
                         <li><button type="button" class="dropdown-item" data-share="pos-node"><i class="bi bi-geo-alt me-2"></i>Poloha companionu</button></li>
                         <li><button type="button" class="dropdown-item" data-share="pos-gps"><i class="bi bi-crosshair me-2"></i>Moje poloha (GPS zařízení)</button></li>
                     </ul>

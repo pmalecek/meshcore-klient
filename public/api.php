@@ -346,6 +346,11 @@ try {
             $an->checkNow($id);
             out(['message' => $api->message($id), 'observers' => $api->heardObservers($id)]);
 
+        case 'GET card_contacts':
+            // známé kontakty s celým veřejným klíčem – pro sdílení vizitky <klíč:typ:jméno>
+            out(['contacts' => array_map(static fn($c) => ['pk' => strtolower($c['public_key']), 'type' => (int) $c['type'], 'name' => (string) $c['name']],
+                db()->all("SELECT public_key, type, name FROM contacts WHERE public_key IS NOT NULL AND CHAR_LENGTH(public_key) = 64 ORDER BY name"))]);
+
         case 'GET card_lookup':
             $pk = strtolower((string) ($_GET['pk'] ?? ''));
             if (!preg_match('/^[0-9a-f]{12,64}$/', $pk)) {
