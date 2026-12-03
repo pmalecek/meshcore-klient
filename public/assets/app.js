@@ -3454,7 +3454,8 @@
             if (!confirm('Přestat sledovat ' + d.name + '? Smaže se i historie hodnot na serveru.')) { return; }
             setTracking(d.tracked.key, false, function () { bootstrap.Modal.getOrCreateInstance('#info-modal').hide(); });
         });
-        if (remote) { initRemote(d); }
+        // zařízení má jen 10místný prefix (z názvu entity) – správa potřebuje klíč kontaktu (12 hex, server i celý)
+        if (remote) { initRemote({ pk: (d.tracked && d.tracked.key) || (d.conv ? d.conv.slice(2) : d.pk), name: d.name }); }
         if (batSeries.length) { initBatteryChart(batSeries); }
         $('#dev-open-chat').on('click', function () {
             bootstrap.Modal.getOrCreateInstance('#info-modal').hide();
