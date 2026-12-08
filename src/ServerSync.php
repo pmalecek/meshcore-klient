@@ -258,7 +258,7 @@ final class ServerSync
     public function upsertMessage(array $m): ?int
     {
         $srvId = (int) ($m['id'] ?? 0);
-        if ($srvId <= 0) {
+        if ($srvId <= 0 || MessageStore::hidden($m['text'] ?? null)) {
             return null;
         }
         $isCh = ($m['kind'] ?? '') === 'channel';

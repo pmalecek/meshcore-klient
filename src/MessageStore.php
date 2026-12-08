@@ -171,9 +171,20 @@ final class MessageStore
         return true;
     }
 
+    /**
+     * Strojové zprávy (např. data meshcore-ha-link) začínají „#~“ – neukládají se ani nezobrazují.
+     */
+    public static function hidden(mixed $text): bool
+    {
+        return is_string($text) && str_starts_with($text, '#~');
+    }
+
     /** @param array<string,mixed> $e */
     private function onMessage(array $e): void
     {
+        if (self::hidden($e['message'] ?? null)) {
+            return;
+        }
         $outgoing = !empty($e['outgoing']);
         $type     = ($e['message_type'] ?? '') === 'channel' ? 'channel' : 'direct';
         $pk       = self::pk($e['pubkey_prefix'] ?? null);
@@ -348,6 +359,9 @@ final class MessageStore
     /** @param array<string,mixed> $e */
     private function onSendFailed(array $e): void
     {
+        if (self::hidden($e['message'] ?? null)) {
+            return;
+        }
         $reason = (string) ($e['reason'] ?? 'unknown');
         $detail = isset($e['detail']) ? ': ' . $e['detail'] : '';
         $this->setState('last_send_error', json_encode([

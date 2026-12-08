@@ -556,6 +556,9 @@
         return m;
     }
 
+    // strojové zprávy (např. data meshcore-ha-link) začínají „#~“ – neukládají se ani nezobrazují
+    function hiddenText(t) { return typeof t === 'string' && t.slice(0, 2) === '#~'; }
+
     function onContactMessage(x) {
         var pk = hex(x.pubKeyPrefix).slice(0, 12), c = contactByPk(pk);
         if (x.txtType === 1) {
@@ -570,6 +573,7 @@
             author = contactFull(signed.author.slice(0, 8));
             x.text = signed.text;
         }
+        if (hiddenText(x.text)) { return; }
         var m = addIncoming({
             conv: 'd:' + pk, type: 'direct', sender: signed ? (author ? author.name : signed.author) : (c ? c.name : pk),
             author: signed ? signed.author : null, pk: pk, body: x.text,
@@ -583,6 +587,7 @@
     function onChannelMessage(x) {
         var text = x.text || '', sender = null, i = text.indexOf(': ');
         if (i > 0 && i <= 32) { sender = text.slice(0, i); text = text.slice(i + 2); }
+        if (hiddenText(text)) { return; }
         var m = addIncoming({
             conv: 'c:' + x.channelIdx, type: 'channel', sender: sender, body: text,
             hops: x.pathLen === 255 ? null : (x.pathLen & 0x3F), snr: x.snr,
