@@ -419,8 +419,16 @@
                 (reacts[m.reaction.of] = reacts[m.reaction.of] || []).push(m);
             }
         });
-        // číslování DM: mezera v číslech příchozích zpráv = zpráva protistrany nedorazila
-        var numbered = S.current && S.current.charAt(0) === 'd' && convSet(S.current).number, lastIn = null;
+        // číslování DM: mezera v číslech příchozích zpráv = zpráva protistrany nedorazila.
+        // Zpráva může dorazit i později než následující (jiná cesta, opakování floodem) – chybí jen čísla,
+        // která v načtených zprávách nejsou vůbec.
+        var numbered = S.current && S.current.charAt(0) === 'd' && convSet(S.current).number, lastIn = null, seenNum = {};
+        if (numbered) {
+            ids.forEach(function (id) {
+                var m = S.messages[id], mm = m.dir === 'in' && !m.reaction && /^\[(\d{1,5})\]\s/.exec(m.body || '');
+                if (mm) { seenNum[+mm[1]] = true; }
+            });
+        }
         ids.forEach(function (id) {
             var m = S.messages[id];
             if (m.reaction && (m.dup_of || (m.reaction.of && S.messages[m.reaction.of]))) { return; }
@@ -429,12 +437,17 @@
                 if (mm) {
                     var num = +mm[1];
                     if (lastIn !== null && num > lastIn + 1) {
-                        var miss = num - lastIn - 1;
-                        $list.append($('<div class="msg-gap">').append($('<span>').html('<i class="bi bi-exclamation-triangle me-1"></i>' +
-                            (miss === 1 ? 'Chybí zpráva [' + (lastIn + 1) + '] – nedorazila'
-                                : 'Chybí zprávy [' + (lastIn + 1) + ']–[' + (num - 1) + '] (' + miss + ') – nedorazily'))));
+                        var miss = [];
+                        for (var k = lastIn + 1; k < num && miss.length <= 50; k++) { if (!seenNum[k]) { miss.push(k); } }
+                        if (miss.length) {
+                            $list.append($('<div class="msg-gap">').append($('<span>').html('<i class="bi bi-exclamation-triangle me-1"></i>' +
+                                (miss.length === 1 ? 'Chybí zpráva [' + miss[0] + '] – nedorazila'
+                                    : miss.length === num - lastIn - 1 ? 'Chybí zprávy [' + miss[0] + ']–[' + miss[miss.length - 1] + '] (' + miss.length + ') – nedorazily'
+                                    : 'Chybí zprávy ' + miss.map(function (n) { return '[' + n + ']'; }).join(', ') + ' – nedorazily'))));
+                        }
                     }
-                    lastIn = num; // menší číslo = protistrana začala znovu
+                    // menší číslo = protistrana začala znovu, nebo zpráva dorazila opožděně (pak řadu nevracet zpět)
+                    if (lastIn === null || num > lastIn || !seenNum[lastIn + 1] && num < lastIn - 1) { lastIn = num; }
                 }
             }
             var day = new Date(m.ts).toDateString();
@@ -450,7 +463,8 @@
     }
 
     // ---------- rychlé reakce (formát MeshCore One, viz src/Reactions.php) ----------
-    function canReact(m) { return isSrv() && can('react') && !!m.react && !!m.id; }
+    // m.react = server zná čas odesílatele (meshcore-server, v HA z raw událostí)
+    function canReact(m) { return can('react') && !!m.react && !!m.id; }
 
     function reactorName(m) {
         if (m.dir === 'out') { return 'ty'; }

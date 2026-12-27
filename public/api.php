@@ -664,8 +664,15 @@ try {
             out(['ok' => true]);
 
         case 'POST react':
-            // čas odesílatele (potřebný pro otisk zprávy) nese jen meshcore-server
-            out(['error' => 'Reakce jde odesílat jen v režimu meshcore-server.'], 400);
+            // rychlá reakce = obyčejná zpráva ve formátu MeshCore One (viz Reactions), odešle se jako „send“ bez číslování.
+            // Čas odesílatele původní zprávy bere worker z raw událostí HA (starší zprávy ho nemají).
+            try {
+                $r = (new Reactions(db()))->textFor((int) ($input['id'] ?? 0), (string) ($input['emoji'] ?? ''), (string) $api->selfName($cfg));
+            } catch (InvalidArgumentException $e) {
+                out(['error' => $e->getMessage()], 400);
+            }
+            $input = ['conv' => $r['conv'], 'text' => $r['text'], 'raw' => true];
+            // pokračuje do „POST send“
 
         case 'POST send':
             $conv = (string) ($input['conv'] ?? '');
@@ -695,16 +702,18 @@ try {
                     out(['error' => 'Kontakt není v companionu'], 400);
                 }
                 $name = db()->value('SELECT name FROM contacts WHERE pubkey_prefix = ?', [$id]);
+                $ts = time(); // čas odesílatele – stejný pro všechny pokusy (DmSender), z něj se počítá otisk pro reakce
                 db()->query(
-                    "INSERT INTO messages (entry_id, conv_key, direction, message_type, pubkey_prefix, sender_name, body, send_id, status, repeater_count, msg_ts, dup_of)
-                     VALUES (?, ?, 'out', 'direct', ?, ?, ?, ?, 'sent', 0, UTC_TIMESTAMP(3), ?)",
-                    [$cfg['ha']['entry_id'] ?? null, $conv, $id, $name, $text, bin2hex(random_bytes(4)), $resendRoot ? (int) $resendRoot : null]
+                    "INSERT INTO messages (entry_id, conv_key, direction, message_type, pubkey_prefix, sender_name, body, send_id, status, repeater_count, msg_ts, sender_ts, dup_of)
+                     VALUES (?, ?, 'out', 'direct', ?, ?, ?, ?, 'sent', 0, UTC_TIMESTAMP(3), ?, ?)",
+                    [$cfg['ha']['entry_id'] ?? null, $conv, $id, $name, $text, bin2hex(random_bytes(4)), $ts, $resendRoot ? (int) $resendRoot : null]
                 );
                 $msgId = db()->lastId();
+                (new Reactions(db()))->onInserted($msgId);
                 if ($resendRoot) {
                     db()->query('UPDATE messages SET dup_count = dup_count + 1 WHERE id = ?', [(int) $resendRoot]);
                 }
-                (new DmSender(db()))->enqueue($msgId, $id, $text, time());
+                (new DmSender(db()))->enqueue($msgId, $id, $text, $ts);
                 Settings::numberUsed(db(), $conv, $number);
                 out(['ok' => true, 'id' => $msgId, 'number' => $number]);
             }

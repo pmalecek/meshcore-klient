@@ -115,8 +115,8 @@ final class MessageStore
     private array $roomPending = [];
 
     /**
-     * Surová událost SDK: zajímají nás jen příspěvky z room serveru (txt_type 2 = podepsaný text),
-     * které nesou autora (prvních 4 B jeho klíče). meshcore_message ho neobsahuje.
+     * Surová událost SDK: čas odesílatele u DM a zpráv v kanálech (pro reakce) a příspěvky z room serveru
+     * (txt_type 2 = podepsaný text), které nesou autora (prvních 4 B jeho klíče). meshcore_message nic z toho neobsahuje.
      * @param array<string,mixed> $e
      */
     private function onRaw(array $e): void
@@ -130,10 +130,13 @@ final class MessageStore
             }
             return;
         }
-        if (!str_contains($t, 'contact_msg') && !str_contains($t, 'contact_message')) {
+        $p = is_array($e['payload'] ?? null) ? $e['payload'] : [];
+        $isDm = str_contains($t, 'contact_msg') || str_contains($t, 'contact_message');
+        $isCh = !$isDm && (str_contains($t, 'channel_msg') || str_contains($t, 'channel_message'));
+        if (!$isDm && !$isCh) {
             return;
         }
-        $p = is_array($e['payload'] ?? null) ? $e['payload'] : [];
+        $this->rawSenderTs($p, $isCh);
         if ((int) ($p['txt_type'] ?? 0) !== 2 || !preg_match('/^[0-9a-f]{8}$/i', (string) ($p['signature'] ?? ''))) {
             return;
         }
@@ -146,6 +149,62 @@ final class MessageStore
             $this->roomPending[] = $item;
         }
         $this->roomPending = array_values(array_filter($this->roomPending, static fn($x) => $x['t'] > time() - 300));
+    }
+
+    /** @var list<array{conv:string,text:string,ts:int,t:int}> časy odesílatele z raw událostí čekající na meshcore_message */
+    private array $tsPending = [];
+
+    /**
+     * Čas odesílatele (sender_timestamp) z raw události – meshcore_message ho nenese, reakce ho potřebují
+     * (otisk zprávy = SHA-256 text + čas odesílatele). Raw událost může přijít před i po meshcore_message.
+     * @param array<string,mixed> $p
+     */
+    private function rawSenderTs(array $p, bool $channel): void
+    {
+        $ts = $p['sender_timestamp'] ?? null;
+        if (!is_numeric($ts) || (int) $ts <= 0 || (int) $ts > 0xFFFFFFFF || !is_string($p['text'] ?? null)) {
+            return;
+        }
+        $text = $p['text'];
+        if ($channel) {
+            if (!isset($p['channel_idx']) || !is_numeric($p['channel_idx'])) {
+                return;
+            }
+            $i = strpos($text, ': ');
+            if ($i !== false && $i > 0 && $i <= 32) {
+                $text = substr($text, $i + 2); // firmware posílá „jméno: text“
+            }
+            $conv = 'c:' . (int) $p['channel_idx'];
+        } else {
+            if ((int) ($p['txt_type'] ?? 0) !== 0 || ($pk = self::pk($p['pubkey_prefix'] ?? null)) === null) {
+                return; // room servery (txt_type 2) reakce nepoužívají
+            }
+            $conv = 'd:' . $pk;
+        }
+        if ($text === '' || self::hidden($text)) {
+            return;
+        }
+        $item = ['conv' => $conv, 'text' => $text, 'ts' => (int) $ts, 't' => time()];
+        if (!$this->applySenderTs($item)) {
+            $this->tsPending[] = $item;
+        }
+        $this->tsPending = array_values(array_filter($this->tsPending, static fn($x) => $x['t'] > time() - 300));
+    }
+
+    /** Uloží čas odesílatele k již přijaté zprávě a přepočítá reakce (false = zpráva ještě v DB není). */
+    private function applySenderTs(array $item): bool
+    {
+        $id = $this->db->value(
+            "SELECT id FROM messages WHERE conv_key = ? AND direction = 'in' AND body = ? AND sender_ts IS NULL AND author_pk IS NULL
+               AND msg_ts > UTC_TIMESTAMP() - INTERVAL 10 MINUTE ORDER BY id DESC LIMIT 1",
+            [$item['conv'], $item['text']]
+        );
+        if (!$id) {
+            return false;
+        }
+        $this->db->query('UPDATE messages SET sender_ts = ? WHERE id = ?', [$item['ts'], $id]);
+        (new Reactions($this->db))->onInserted((int) $id);
+        return true;
     }
 
     /** Doplní autora k již uložené zprávě (vrací false, pokud ještě není v DB). */
@@ -295,6 +354,16 @@ final class MessageStore
                 'direction'   => $outgoing ? 'out' : 'in',
             ]);
             (new Reactions($this->db))->onInserted($newId);
+            // raw událost s časem odesílatele dorazila dřív než tato zpráva
+            if (!$outgoing && $this->tsPending) {
+                foreach ($this->tsPending as $i => $item) {
+                    if ($item['conv'] === $conv && $item['text'] === $params['body'] && $this->applySenderTs($item)) {
+                        unset($this->tsPending[$i]);
+                        $this->tsPending = array_values($this->tsPending);
+                        break;
+                    }
+                }
+            }
         }
     }
 
