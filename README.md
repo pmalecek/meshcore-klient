@@ -170,11 +170,29 @@ Každý kód TOTP jde použít jen jednou. Po 5 neúspěšných pokusech z jedn�
 
 ## Aktualizace
 
+Nejjednodušší je skript, který zjistí nejnovější vydání na GitHubu a provede všechno potřebné
+(funguje pro instalaci z gitu i z rozbaleného ZIPu/archivu, Linux i macOS):
+
+```bash
+sudo bin/update.sh --check     # jen ukáže, jestli je nová verze (a co se změnilo)
+sudo bin/update.sh             # záloha souborů a DB do data/backups, stažení, migrace, restart workeru
+sudo bin/update.sh --version=v1.0.17   # konkrétní verze
+```
+
+Skript nepřepíše `config/config.local.php` ani `data/`, soubory vrátí původnímu vlastníkovi (např. www-data),
+spustí `bin/migrate.php` a restartuje službu `meshcore-worker`. U instalace z archivu si verzi pamatuje
+v souboru `.version`. Další volby: `--yes`, `--force`, `--prune` (smaže soubory, které ve vydání už nejsou),
+`--no-backup`, `--no-restart` – viz `bin/update.sh --help`.
+
+Ručně (instalace z gitu):
+
 ```bash
 git pull
 php bin/migrate.php            # spustí jen nové migrace (eviduje je v tabulce schema_migrations)
 systemctl restart meshcore-worker
 ```
+
+Po každé aktualizaci je potřeba restartovat worker – jinak dál běží se starým kódem.
 
 `php bin/migrate.php` u starší instalace bez evidence poprvé projde všechny migrace (jsou psané tak, aby šly
 spustit opakovaně) a zaeviduje je. Na prázdné databázi nahraje `sql/schema.sql`. Ručně jde migrace spustit

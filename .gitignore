@@ -1,7 +1,9 @@
 # místní konfigurace (hesla, token HA)
 /config/config.local.php
-# nahraná pozadí a další data
+# nahraná pozadí a další data (i zálohy z bin/update.sh)
 /data/
+# verze instalace z archivu (bin/update.sh)
+/.version
 # editor / systém
 .DS_Store
 .idea/
