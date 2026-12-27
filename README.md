@@ -135,6 +135,9 @@ a2enmod headers expires
 
 Pak otevři `https://tvuj-server/`. Bluetooth klient je na `https://tvuj-server/ble/`.
 
+Další verze nainstaluješ jedním příkazem `sudo bin/update.sh` – stáhne nejnovější vydání z GitHubu,
+zazálohuje soubory i databázi, spustí migrace a restartuje worker (viz [Aktualizace](#aktualizace)).
+
 Na starší MariaDB (bez `utf8mb4_uca1400_ai_ci`) nahraď v `sql/schema.sql` a `sql/migrations/*.sql`
 collation za `utf8mb4_unicode_ci`.
 
