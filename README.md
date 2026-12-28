@@ -12,6 +12,10 @@ Webový klient pro [MeshCore](https://meshcore.co.uk/), který má tři režimy:
 Používá PHP 8.3, MariaDB / MySQL, jQuery a Bootstrap 5. Všechny knihovny jsou přibalené lokálně, nic se nenačítá z CDN.
 Rozhraní je v češtině.
 
+Pokud se ti klient hodí, můžeš mě podpořit:
+
+<a href="https://buymeacoffee.com/pmalecek89" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="40"></a>
+
 ## Co umí
 
 - **Zprávy a kanály:**

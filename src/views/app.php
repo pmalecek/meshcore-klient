@@ -95,6 +95,8 @@
                     <li><a class="dropdown-item" href="login.php?next=ble"><i class="bi bi-box-arrow-in-right me-2"></i>Přihlásit (historie i na serveru)</a></li>
                     <?php endif; ?>
                     <?php endif; ?>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item small text-body-secondary" href="https://buymeacoffee.com/pmalecek89" target="_blank" rel="noopener"><i class="bi bi-cup-hot me-2"></i>Podpořit vývoj<i class="bi bi-box-arrow-up-right ms-2 small"></i></a></li>
                 </ul>
             </div>
         </nav>
