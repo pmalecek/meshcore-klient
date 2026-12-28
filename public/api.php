@@ -16,6 +16,7 @@ use MeshClient\MessageStore;
 use MeshClient\Retention;
 use MeshClient\Settings;
 use MeshClient\TrafficBudget;
+use MeshClient\Version;
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -201,6 +202,11 @@ try {
                 // režim napojení a funkce, které v něm nejsou (rozhraní je skryje)
                 'caps'          => McServer::enabled($cfg) ? ServerApi::capabilities() : ['backend' => 'ha'],
             ]);
+
+        case 'GET update_info':
+            // nová verze klienta na GitHubu (kontrola nejvýš jednou za 12 h, výsledek v DB)
+            session_write_close();
+            out(Version::info(db(), dirname(__DIR__)));
 
         case 'GET account':
             out(['account' => $auth->account() + ['username' => $auth->username(), 'min' => Auth::PASSWORD_MIN]]);

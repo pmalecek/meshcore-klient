@@ -204,6 +204,10 @@ systemctl restart meshcore-worker
 
 Po každé aktualizaci je potřeba restartovat worker – jinak dál běží se starým kódem.
 
+Když na GitHubu vyjde nová verze, klient to nenápadně ukáže: modrá tečka u tlačítka menu a v menu položka
+„Nová verze …“ s postupem aktualizace. Kontroluje se nejvýš jednou za 12 hodin. Nainstalovanou verzi bere
+ze souboru `.version` (zapisuje ho `bin/update.sh` i meshcore-stack), u instalace z gitu z tagu.
+
 `php bin/migrate.php` u starší instalace bez evidence poprvé projde všechny migrace (jsou psané tak, aby šly
 spustit opakovaně) a zaeviduje je. Na prázdné databázi nahraje `sql/schema.sql`. Ručně jde migrace spustit
 i postaru (`mariadb meshcore < sql/migrations/…`), jen se pak nezaevidují.

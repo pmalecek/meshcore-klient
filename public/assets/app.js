@@ -3977,6 +3977,34 @@
         }
     };
 
+    // ---------- nová verze klienta ----------
+    // nenápadně: tečka u menu (dokud si verzi neprohlédneš) a položka v menu s postupem aktualizace
+    function checkUpdate() {
+        if (S.ble) { return; }
+        api('update_info').done(function (r) {
+            if (!r || !r.available) { $('#update-item, #update-dot').addClass('d-none'); return; }
+            S.update = r;
+            $('#update-item').removeClass('d-none').find('span').text('Nová verze ' + r.latest);
+            $('#update-dot').toggleClass('d-none', loadPref('update_seen', '') === r.latest);
+        });
+    }
+
+    $('#btn-update-info').on('click', function () {
+        var r = S.update;
+        if (!r) { return; }
+        savePref('update_seen', r.latest);
+        $('#update-dot').addClass('d-none');
+        var url = 'https://github.com/pmalecek/meshcore-klient/compare/' + encodeURIComponent(r.installed) + '...' + encodeURIComponent(r.latest);
+        showModal('Nová verze klienta',
+            '<p>Na GitHubu je verze <strong>' + esc(r.latest) + '</strong>, nainstalovaná je <strong>' + esc(r.installed) + '</strong>.</p>' +
+            (r.docker
+                ? '<p class="mb-1">Klient běží v meshcore-stack – na serveru spusť:</p><pre class="bg-body-tertiary p-2 rounded small mb-2">meshcore-stack update</pre>' +
+                  '<p class="small text-body-secondary">Stack nasazuje verzi, kterou určuje jeho skript – nová verze klienta se v něm může objevit o něco později.</p>'
+                : '<p class="mb-1">Na serveru v adresáři klienta spusť:</p><pre class="bg-body-tertiary p-2 rounded small mb-2">sudo bin/update.sh</pre>' +
+                  '<p class="small text-body-secondary">Skript zazálohuje soubory i databázi, spustí migrace a restartuje worker.</p>') +
+            '<a href="' + esc(url) + '" target="_blank" rel="noopener" class="small"><i class="bi bi-github me-1"></i>Změny na GitHubu</a>');
+    });
+
     api('init').done(function (r) {
         S.cursor = r.cursor;
         S.maxLen = r.max_len;
@@ -3984,6 +4012,8 @@
         S.caps = r.caps || {};
         S.reactQuick = r.reactions || null;
         if (isSrv()) { setTimeout(loadDevices, 500); } // kvůli tlačítku Sledovat v informacích o kontaktu
+        setTimeout(checkUpdate, 4000);
+        setInterval(checkUpdate, 6 * 3600 * 1000);
         S.settings = r.settings || S.settings;
         S.patterns = r.patterns || [];
         $('#tabs .nav-link').removeClass('active').filter('[data-tab="' + S.tab + '"]').addClass('active');

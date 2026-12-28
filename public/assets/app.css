@@ -34,6 +34,11 @@ body { overflow: hidden; }
 .status-dot.ok   { background: var(--bs-success); box-shadow: 0 0 0 3px rgba(var(--bs-success-rgb), .2); }
 .status-dot.warn { background: var(--bs-warning); }
 .status-dot.err  { background: var(--bs-danger); }
+/* nová verze klienta – tečka u tlačítka menu */
+.update-dot {
+    position: absolute; top: -.2rem; right: -.2rem; width: .55rem; height: .55rem; border-radius: 50%;
+    background: var(--bs-primary); box-shadow: 0 0 0 2px var(--bs-tertiary-bg);
+}
 
 /* Záložky (ikona + popisek) */
 .tabs-bar { flex-wrap: nowrap; gap: .15rem; }

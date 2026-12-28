@@ -36,10 +36,12 @@
             </span>
             <span id="status-dot" class="status-dot me-2" title="Stav připojení"></span>
             <div class="dropdown">
-                <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-label="Menu">
+                <button class="btn btn-sm btn-outline-secondary position-relative" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-label="Menu">
                     <i class="bi bi-three-dots-vertical"></i>
+                    <span class="update-dot d-none" id="update-dot" title="Je dostupná nová verze klienta"></span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end">
+                    <li class="d-none" id="update-item"><button class="dropdown-item text-primary" id="btn-update-info"><i class="bi bi-arrow-up-circle me-2"></i><span></span></button></li>
                     <?php if ($mode === 'ha'): ?>
                     <li><h6 class="dropdown-header"><?= $h((string) $username) ?></h6></li>
                     <?php else: ?>
