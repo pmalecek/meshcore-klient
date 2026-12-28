@@ -696,6 +696,11 @@ try {
             $resendRoot = $resendOf > 0 ? db()->value("SELECT COALESCE(dup_of, id) FROM messages WHERE id = ? AND conv_key = ? AND direction = 'out'", [$resendOf, $conv]) : null;
             [$t, $id] = explode(':', $conv, 2);
 
+            if ($t === 'd' && $resendOf > 0 && (new DmSender(db()))->retry($resendOf)) {
+                // „odeslat znovu“ u DM: tatáž zpráva se stejnou časovou značkou (příjemce ji pozná
+                // jako opakování a pošle ACK); nová zpráva nevznikne
+                out(['ok' => true, 'id' => $resendOf, 'retry' => true]);
+            }
             if ($t === 'd') {
                 // přímá zpráva: odesílá worker s opakováním (3× známou cestou, pak 3× floodem)
                 if (!db()->value('SELECT pubkey_prefix FROM contacts WHERE pubkey_prefix = ?', [$id])) {

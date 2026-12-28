@@ -24,6 +24,7 @@
         pending: [],        // optimistické odchozí zprávy
         hideDups: loadPref('hideDups', true),
         resent: loadPref('resent', []), // ID zpráv, které už byly odeslány znovu
+        retryAt: {},                    // ID DM → kdy se ručně opakovala tatáž zpráva (ms)
         settings: { convs: {}, default_bg: null }, // nastavení ze serveru (barvy, pozadí, oblíbené)
         patterns: [],
         devices: null
@@ -1168,7 +1169,8 @@
         // zprávu zachytili observeři analyzeru = do sítě se dostala, i když companion neslyšel žádný repeater (0/35)
         if (m.type === 'channel' && heardSome(m)) { return false; }
         if (m.type === 'channel' ? m.repeaters > 0 : m.status === 'delivered') { return false; }
-        var age = (Date.now() - new Date(m.ts).getTime()) / 1000;
+        // u ručně opakované DM se počítá od opakování
+        var age = (Date.now() - Math.max(new Date(m.ts).getTime(), S.retryAt[m.id] || 0)) / 1000;
         // přímá zpráva se ještě automaticky opakuje (3× cestou, 3× floodem) – šipku zatím nenabízet
         if (m.type !== 'channel' && m.tries != null && m.ack === null && age < 240) { return false; }
         return age >= RETRY_AFTER[m.type === 'channel' ? 'channel' : 'direct'];
@@ -1195,12 +1197,38 @@
     function resend(m, $btn) {
         if (tooLong(m.conv, m.body)) { toast(tooLong(m.conv, m.body), 'warning'); return; }
         if ($btn) { $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm"></span>'); }
+        if (m.conv.charAt(0) === 'd') { resendDm(m, $btn); return; }
         sendText(m.conv, m.body, m.dup_of || m.id)
             .done(function () {
                 markResent(m.id);
                 var gr = groupView(m)._retry;
                 if (gr && gr.id) { markResent(gr.id); }
                 toast('Zpráva odeslána znovu', 'success');
+                if (S.current === m.conv) { renderMessages(); }
+            })
+            .fail(function (xhr) {
+                toast(errText(xhr), 'danger');
+                if ($btn) { $btn.prop('disabled', false).html('<i class="bi bi-arrow-clockwise"></i>'); }
+            });
+    }
+
+    // DM: server pošle tutéž zprávu znovu se stejným časem (příjemce ji pozná jako opakování a pošle ACK).
+    // Zprávy odeslané před v1.0.20 čas uložený nemají – pak vznikne nová zpráva jako dřív.
+    function resendDm(m, $btn) {
+        var root = m.dup_of || m.id;
+        api('send', { conv: m.conv, text: m.body, resend_of: root }, 'POST')
+            .done(function (r) {
+                if (r && r.retry) {
+                    S.retryAt[r.id] = Date.now();
+                    var t = S.messages[r.id];
+                    if (t && t.status !== 'delivered') { t.status = 'sent'; t.ack = null; t.error = null; }
+                    toast('Zpráva odeslána znovu – čeká se na potvrzení', 'success');
+                } else {
+                    markResent(m.id);
+                    var gr = groupView(m)._retry;
+                    if (gr && gr.id) { markResent(gr.id); }
+                    toast('Zpráva odeslána znovu jako nová', 'success');
+                }
                 if (S.current === m.conv) { renderMessages(); }
             })
             .fail(function (xhr) {

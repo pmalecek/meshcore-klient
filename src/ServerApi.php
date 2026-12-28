@@ -411,6 +411,24 @@ final class ServerApi
             throw new InvalidArgumentException('Zpráva má s číslem ' . strlen($text) . ' B, limit je ' . $limit . ' B.');
         }
         [$t, $to] = explode(':', $conv, 2);
+        // „odeslat znovu“ u DM: server pošle tutéž zprávu se stejným časem (meshcore-server 0.17+);
+        // starší server endpoint nemá -> nová zpráva jako dřív
+        if ($t === 'd' && $resendOf > 0) {
+            $srvId = (int) $this->db->value("SELECT srv_id FROM messages WHERE id = ? AND conv_key = ? AND direction = 'out'", [$resendOf, $conv]);
+            if ($srvId > 0) {
+                try {
+                    $r = $this->srv->post('/messages/' . $srvId . '/retry', []);
+                    if (is_array($r['message'] ?? null)) {
+                        $this->sync()->upsertMessage($r['message']);
+                    }
+                    return [['ok' => true, 'id' => $resendOf, 'retry' => true], 200];
+                } catch (McServerException $e) {
+                    if (!in_array($e->getCode(), [404, 405], true)) {
+                        throw $e;
+                    }
+                }
+            }
+        }
         // „odeslat znovu“ – připojit novou zprávu k původní (MessageStore::linkDuplicate)
         if ($resendOf > 0 && $this->db->value("SELECT id FROM messages WHERE id = ? AND conv_key = ? AND direction = 'out'", [$resendOf, $conv])) {
             $this->db->query('INSERT INTO worker_state (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), updated_at = CURRENT_TIMESTAMP(6)',

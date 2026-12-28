@@ -18,6 +18,9 @@ namespace MeshClient;
  *
  * Všechny pokusy mají stejnou časovou značku a rostoucí číslo pokusu, takže je příjemce
  * pozná jako opakování téže zprávy. Řídí to worker (bin/worker.php) přes frontu dm_queue.
+ *
+ * „Odeslat znovu“ (retry) pošle tutéž zprávu znovu – stejná časová značka, další čísla pokusů,
+ * nové kolo opakování. Příjemce ji pozná jako opakování a pošle ACK (dodatečné vyžádání potvrzení).
  */
 final class DmSender
 {
@@ -38,6 +41,49 @@ final class DmSender
              VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
             [$msgId, $pk12, $body, $ts, $known ? self::DIRECT_TRIES : 0, self::FLOOD_TRIES, $known ? 0 : 1]
         );
+    }
+
+    /**
+     * Ruční opakování odchozí DM se stejnou časovou značkou (nová zpráva nevznikne).
+     * false = nejde (zpráva bez uložené časové značky – odeslaná před v1.0.20 – nebo to není odchozí DM).
+     */
+    public function retry(int $msgId): bool
+    {
+        $m = $this->db->one(
+            "SELECT id, conv_key, body, sender_ts, dm_attempts, status FROM messages
+              WHERE id = ? AND direction = 'out' AND message_type = 'direct' AND conv_key LIKE 'd:%'",
+            [$msgId]
+        );
+        if (!$m || $m['sender_ts'] === null || (int) $m['sender_ts'] <= 0 || (string) $m['body'] === '') {
+            return false;
+        }
+        if ($m['status'] === 'delivered') {
+            return true;
+        }
+        $q = $this->db->one('SELECT state FROM dm_queue WHERE msg_id = ?', [$msgId]);
+        if ($q && in_array($q['state'], ['pending', 'inflight', 'wait'], true)) {
+            return true; // už se odesílá
+        }
+        $pk = substr((string) $m['conv_key'], 2);
+        $opl = $this->db->value('SELECT out_path_len FROM contacts WHERE pubkey_prefix = ?', [$pk]);
+        $known = $opl !== null && (int) $opl >= 0;
+        $direct = $known ? self::DIRECT_TRIES : 0;
+        if ($q) {
+            // předchozí očekávané ACK kódy zůstávají platné (pozdní ACK dřívějšího pokusu zprávu taky potvrdí)
+            $this->db->query(
+                "UPDATE dm_queue SET state = 'pending', direct_left = ?, flood_left = ?, flood = ?, need_reset = 0,
+                    next_at = UTC_TIMESTAMP(), queued_at = UTC_TIMESTAMP() WHERE msg_id = ?",
+                [$direct, self::FLOOD_TRIES, $known ? 0 : 1, $msgId]
+            );
+        } else {
+            $this->db->query(
+                'INSERT INTO dm_queue (msg_id, pk, body, ts, attempt, direct_left, flood_left, flood, next_at, queued_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
+                [$msgId, $pk, $m['body'], (int) $m['sender_ts'], min((int) $m['dm_attempts'], 250), $direct, self::FLOOD_TRIES, $known ? 0 : 1]
+            );
+        }
+        $this->db->query("UPDATE messages SET status = 'sent', error = NULL, ack_received = NULL, dm_trimmed = 0 WHERE id = ?", [$msgId]);
+        return true;
     }
 
     /**
@@ -76,7 +122,7 @@ final class DmSender
                 $this->db->query('UPDATE contacts SET out_path_len = -1 WHERE pubkey_prefix = ?', [$q['pk']]);
             }
             // čísla pokusů nad 3 firmware ukládá na konec zprávy (+2 B) – u dlouhé zprávy zůstaneme u 3
-            $attempt = (int) $q['attempt'];
+            $attempt = min((int) $q['attempt'], 255);
             if ($attempt > 3 && strlen((string) $q['body']) > 158) {
                 $attempt = 3;
             }
@@ -119,7 +165,10 @@ final class DmSender
             }
             // pokus se neodeslal (limit provozu, přetížení HA…) – počkat a zkusit znovu, bez započtení pokusu;
             // když se to nedaří 15 minut, vzdát to
-            $age = (int) $this->db->value('SELECT TIMESTAMPDIFF(SECOND, msg_ts, UTC_TIMESTAMP()) FROM messages WHERE id = ?', [$qid]);
+            $age = (int) $this->db->value(
+                'SELECT TIMESTAMPDIFF(SECOND, COALESCE(q.queued_at, m.msg_ts), UTC_TIMESTAMP()) FROM messages m JOIN dm_queue q ON q.msg_id = m.id WHERE m.id = ?',
+                [$qid]
+            );
             if ($age > 900) {
                 $this->finish($q, 'failed', 'Odeslání se nedaří: ' . mb_substr($reason, 0, 200));
                 return;

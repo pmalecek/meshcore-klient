@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS dm_queue (
     acks        VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Očekávané ACK kódy (hex, čárkou)',
     state       ENUM('pending','inflight','wait','done','failed') NOT NULL DEFAULT 'pending',
     next_at     DATETIME     NOT NULL,
+    queued_at   DATETIME     NULL COMMENT 'Kdy se zpráva naposledy zařadila (ruční opakování)',
     updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_dm_queue_state (state, next_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
