@@ -1229,8 +1229,9 @@
     // DM: server pošle tutéž zprávu znovu se stejným časem (příjemce ji pozná jako opakování a pošle ACK).
     // Zprávy odeslané před v1.0.20 čas uložený nemají – pak vznikne nová zpráva jako dřív.
     function resendDm(m, $btn) {
-        var root = m.dup_of || m.id;
-        api('send', { conv: m.conv, text: m.body, resend_of: root }, 'POST')
+        // u skupiny opakovaných odeslání se opakuje poslední kopie – její stav a pokusy ukazuje bublina
+        var last = groupView(m)._retry, target = (last && last.id) || m.id;
+        api('send', { conv: m.conv, text: m.body, resend_of: target }, 'POST')
             .done(function (r) {
                 if (r && r.retry) {
                     S.retryAt[r.id] = Date.now();
