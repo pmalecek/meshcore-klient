@@ -26,7 +26,8 @@ Rozhraní je v češtině.
   odeslané od v1.0.20; v režimu meshcore-server je potřeba server 0.17+ (se starším vznikne nová zpráva).
   V detailu příchozí DM, která přišla floodem, jde zvolenou cestu použít pro odesílání („Použít pro odesílání“ –
   cesta se obrátí směrem k odesílateli). Platí jednorázově: když na ní zprávy neprojdou, po 3 pokusech se
-  zapomene a companion se naučí jinou (meshcore-server 0.18+).
+  zapomene a companion se naučí jinou (meshcore-server 0.18+). V režimu HA cesty příchozích DM dohledává worker
+  ze zachycených paketů (HA je přidává jen ke zprávám v kanálech), další kopie téhož paketu jsou další cesty.
 - **Limit provozu v meshcore-ha:**
   - Zprávy do kanálů čekají ve frontě a odešlou se samy.
   - Ukazatel zbývajícího kreditu.

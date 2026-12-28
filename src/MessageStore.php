@@ -131,6 +131,10 @@ final class MessageStore
             return;
         }
         $p = is_array($e['payload'] ?? null) ? $e['payload'] : [];
+        if (str_contains($t, 'rx_log')) {
+            $this->rxLogDm($p);
+            return;
+        }
         $isDm = str_contains($t, 'contact_msg') || str_contains($t, 'contact_message');
         $isCh = !$isDm && (str_contains($t, 'channel_msg') || str_contains($t, 'channel_message'));
         if (!$isDm && !$isCh) {
@@ -149,6 +153,111 @@ final class MessageStore
             $this->roomPending[] = $item;
         }
         $this->roomPending = array_values(array_filter($this->roomPending, static fn($x) => $x['t'] > time() - 300));
+    }
+
+    /** @var list<array<string,mixed>> zachycené pakety DM (floodem) z posledních 2 minut */
+    private array $dmRx = [];
+    /** @var array<int,int> otisk paketu (pkt_hash) → id zprávy, ke které už patří */
+    private array $dmRxMsg = [];
+    private ?string $selfByte = null;
+    private int $selfAt = 0;
+
+    /**
+     * Zachycený paket z rádia (RX_LOG_DATA): HA cestu přidává jen ke zprávám v kanálech (DM neumí
+     * rozšifrovat), tak ji k přímým zprávám přiřadíme sami. Paket typu TXT_MSG floodem nese v otevřené
+     * části 1 B hash adresáta a odesílatele – podle nich, počtu skoků a času se přiřadí k přijaté DM.
+     * Další kopie téhož paketu (jiné repeatery) se přidají jako další zachycené cesty.
+     * @param array<string,mixed> $p
+     */
+    private function rxLogDm(array $p): void
+    {
+        $rt = (int) ($p['route_type'] ?? -1);
+        if ((int) ($p['payload_type'] ?? -1) !== 2 || !in_array($rt, [0, 1], true)) {
+            return; // jen TXT_MSG floodem (u směrované cesty se trasa v paketu nepřenáší)
+        }
+        $raw = strtolower((string) ($p['payload'] ?? ''));
+        $len = (int) ($p['path_len'] ?? -1);
+        $size = max(1, (int) ($p['path_hash_size'] ?? 1));
+        $path = strtolower((string) ($p['path'] ?? ''));
+        if (!ctype_xdigit($raw) || $len < 0 || $len > 63 || strlen($path) !== $len * $size * 2) {
+            return;
+        }
+        $off = 2 * (1 + ($rt === 0 ? 4 : 0) + 1 + $len * $size); // hlavička, transportní kód, bajt cesty, cesta
+        if (strlen($raw) < $off + 4) {
+            return;
+        }
+        $entry = [
+            'dest' => substr($raw, $off, 2), 'src' => substr($raw, $off + 2, 2),
+            'pkt'  => isset($p['pkt_hash']) && is_numeric($p['pkt_hash']) ? (int) $p['pkt_hash'] : crc32(substr($raw, $off)),
+            't'    => time(),
+            'rx'   => array_filter([
+                'path' => $path, 'path_len' => $len, 'path_hash_size' => $size,
+                'snr' => isset($p['snr']) && is_numeric($p['snr']) ? (float) $p['snr'] : null,
+                'rssi' => isset($p['rssi']) && is_numeric($p['rssi']) ? (int) $p['rssi'] : null,
+                'route_typename' => 'FLOOD',
+            ], static fn($v) => $v !== null),
+        ];
+        $self = $this->selfByte();
+        if ($self !== null && $entry['dest'] !== $self) {
+            return; // DM pro někoho jiného
+        }
+        $this->dmRx = array_values(array_filter($this->dmRx, static fn($x) => $x['t'] > time() - 120));
+        $this->dmRx[] = $entry;
+        if (count($this->dmRx) > 200) {
+            $this->dmRx = array_slice($this->dmRx, -200);
+        }
+        // další kopie paketu, jehož zpráva už je uložená
+        $id = $this->dmRxMsg[$entry['pkt']] ?? null;
+        if ($id === null) {
+            // zpráva mohla být uložená dřív, než paket dorazil
+            $id = $this->db->value(
+                "SELECT m.id FROM messages m WHERE m.message_type = 'direct' AND m.direction = 'in' AND m.rx_log IS NULL
+                   AND m.dup_of IS NULL AND LEFT(m.pubkey_prefix, 2) = ? AND (m.hop_count IS NULL OR m.hop_count = ?)
+                   AND m.created_at > NOW(6) - INTERVAL 30 SECOND ORDER BY m.id DESC LIMIT 1",
+                [$entry['src'], $len]
+            );
+            $id = $id ? (int) $id : null;
+        }
+        if ($id !== null) {
+            $this->attachDmRx($id, $entry['pkt']);
+        }
+    }
+
+    /** Připojí k přijaté DM všechny zachycené kopie paketu (různé cesty). */
+    private function attachDmRx(int $msgId, int $pkt): void
+    {
+        $this->dmRxMsg[$pkt] = $msgId;
+        if (count($this->dmRxMsg) > 100) {
+            $this->dmRxMsg = array_slice($this->dmRxMsg, -100, null, true);
+        }
+        $rx = [];
+        foreach ($this->dmRx as $x) {
+            if ($x['pkt'] === $pkt) {
+                $rx[$x['rx']['path'] . '/' . $x['rx']['path_len']] = $x['rx'];
+            }
+        }
+        if (!$rx) {
+            return;
+        }
+        $rx = array_values($rx);
+        [$snr, $rssi] = self::bestSignal($rx);
+        $this->db->query(
+            'UPDATE messages SET rx_log = ?, snr = COALESCE(snr, ?), rssi = COALESCE(rssi, ?) WHERE id = ?',
+            [json_encode($rx, JSON_UNESCAPED_UNICODE), $snr, $rssi, $msgId]
+        );
+    }
+
+    /** První bajt vlastního klíče (adresát DM) – z údajů companionu, pokud je klient už načetl. */
+    private function selfByte(): ?string
+    {
+        if ($this->selfAt < time() - 300) {
+            $this->selfAt = time();
+            $v = $this->db->value("SELECT v FROM worker_state WHERE k = 'self_info'");
+            $info = $v ? json_decode((string) $v, true) : null;
+            $pk = is_array($info) ? strtolower((string) ($info['public_key'] ?? '')) : '';
+            $this->selfByte = preg_match('/^[0-9a-f]{64}$/', $pk) ? substr($pk, 0, 2) : null;
+        }
+        return $this->selfByte;
     }
 
     /** @var list<array{conv:string,text:string,ts:int,t:int}> časy odesílatele z raw událostí čekající na meshcore_message */
@@ -354,6 +463,19 @@ final class MessageStore
                 'direction'   => $outgoing ? 'out' : 'in',
             ]);
             (new Reactions($this->db))->onInserted($newId);
+            // zachycený paket DM (cesta) dorazil dřív než tato zpráva
+            if (!$outgoing && $type === 'direct' && $rxLog === null && $this->dmRx) {
+                $src = substr((string) $pk, 0, 2);
+                $hops = $params['hop_count'];
+                for ($i = count($this->dmRx) - 1; $i >= 0; $i--) {
+                    $x = $this->dmRx[$i];
+                    if ($x['src'] === $src && $x['t'] > time() - 30 && !isset($this->dmRxMsg[$x['pkt']])
+                        && ($hops === null || $hops === $x['rx']['path_len'])) {
+                        $this->attachDmRx($newId, $x['pkt']);
+                        break;
+                    }
+                }
+            }
             // raw událost s časem odesílatele dorazila dřív než tato zpráva
             if (!$outgoing && $this->tsPending) {
                 foreach ($this->tsPending as $i => $item) {
