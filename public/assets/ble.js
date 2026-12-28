@@ -462,7 +462,9 @@
                     pk: hex(x.publicKey).slice(0, 12), publicKey: hex(x.publicKey), name: x.advName, type: x.type,
                     lat: x.advLat ? x.advLat / 1e6 : null, lon: x.advLon ? x.advLon / 1e6 : null,
                     last_advert: x.lastAdvert ? iso(x.lastAdvert * 1000) : null,
-                    path_len: hops, path: hops > 0 ? path : null, path_size: size
+                    path_len: hops, path: hops > 0 ? path : null, path_size: size,
+                    // pro zápis kontaktu zpět (ruční trasa) – ať se nepřepíše poloha ani čas advertu
+                    raw: { flags: x.flags, lastAdvert: x.lastAdvert, advLat: x.advLat, advLon: x.advLon }
                 };
             });
             kvSave('contacts');
@@ -1394,6 +1396,21 @@
             if (!c0) { throw err('Kontakt není v companionu'); }
             return cmd(function (c) {
                 return request(c, function () { return c.sendCommandResetPath(unhex(c0.publicKey)); }, [C().ResponseCodes.Ok], [C().ResponseCodes.Err]);
+            }).then(syncContacts).then(function () { return { ok: true, conversations: conversations() }; });
+        },
+        // ručně vybraná trasa (obrácená cesta příchozí zprávy) – jednorázově, po neúspěšných pokusech se resetuje
+        'POST path_set': function (p) {
+            var path = String(p.path || '').toLowerCase(), size = +p.size || 1, pk = String(p.pk || '');
+            if (!/^[0-9a-f]*$/.test(path) || size < 1 || size > 3 || path.length % (2 * size) || path.length > 128) { throw err('Neplatná trasa'); }
+            var buf = new Uint8Array(64), opl = (path.length / 2 / size) | ((size - 1) << 6);
+            buf.set(unhex(path));
+            // čerstvé údaje kontaktu (příznaky, poloha, čas advertu) – zapisuje se celý záznam
+            return syncContacts().then(function () {
+                var c0 = contactByPk(pk), raw = c0 && c0.raw;
+                if (!c0 || !raw) { throw err('Kontakt není v companionu'); }
+                return cmd(function (c) {
+                    return c.addOrUpdateContact(unhex(c0.publicKey), c0.type, raw.flags || 0, opl, buf, c0.name || '', raw.lastAdvert || 0, raw.advLat || 0, raw.advLon || 0);
+                });
             }).then(syncContacts).then(function () { return { ok: true, conversations: conversations() }; });
         },
         'GET channels_info': function () {

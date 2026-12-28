@@ -34,7 +34,7 @@ final class ServerApi
         return [
             'backend' => 'server', 'remote' => true, 'room_login' => true, 'trace' => true,
             'path_discover' => true, 'contact_import' => true, 'ha_devices' => false, 'traffic' => false,
-            'region_none' => true, 'react' => true, 'track' => true,
+            'region_none' => true, 'react' => true, 'track' => true, 'path_set' => true,
         ];
     }
 
@@ -51,6 +51,7 @@ final class ServerApi
                 'POST contact_add'     => $this->contactAdd((string) ($input['pk'] ?? '')),
                 'POST contact_remove'  => $this->contactRemove(is_array($input['pks'] ?? null) ? $input['pks'] : []),
                 'POST path_reset'      => $this->pathReset((string) ($input['pk'] ?? '')),
+                'POST path_set'        => $this->pathSet($input),
                 'POST advert'          => $this->advert(!empty($input['flood'])),
                 'POST channel_add'     => $this->channelAdd($input),
                 'POST channel_delete'  => $this->channelDelete((int) ($input['idx'] ?? -1)),
@@ -166,6 +167,22 @@ final class ServerApi
         $r = $this->srv->post('/contacts/' . self::pk12($pk) . '/reset-path');
         $this->sync()->syncContacts();
         return [['ok' => true, 'result' => $r, 'conversations' => $this->api->conversations()], 200];
+    }
+
+    /** Ruční výběr trasy ke kontaktu (meshcore-server 0.18+). */
+    private function pathSet(array $input): array
+    {
+        [$path, $size] = Api::pathInput($input);
+        try {
+            $this->srv->post('/contacts/' . self::pk12((string) ($input['pk'] ?? '')) . '/path', ['path' => $path, 'hash_size' => $size]);
+        } catch (McServerException $e) {
+            if (in_array($e->getCode(), [404, 405], true) && !str_contains($e->getMessage(), 'kontakt')) {
+                throw new InvalidArgumentException('Výběr trasy vyžaduje meshcore-server 0.18+.');
+            }
+            throw $e;
+        }
+        $this->sync()->syncContacts();
+        return [['ok' => true, 'conversations' => $this->api->conversations()], 200];
     }
 
     // ------------------------------------------------------------------ trace, cesta, vizitka (meshcore-server 0.15+)

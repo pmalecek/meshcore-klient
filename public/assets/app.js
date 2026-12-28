@@ -637,6 +637,20 @@
         return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
             .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     }
+    // Cesta příchozí DM (od odesílatele k nám) obrácená = trasa pro odesílání odesílateli
+    function outPathFrom(r) {
+        var hops = splitPath(r.path, r.path_len, r.path_hash_size);
+        var size = hops.length ? hops[0].length / 2 : (r.path_hash_size > 0 ? r.path_hash_size : 1);
+        return { path: hops.slice().reverse().join(''), size: size };
+    }
+
+    function usablePath(m, r) {
+        if (m.dir !== 'in' || !m.conv || m.conv.charAt(0) !== 'd' || !can('path_set') || r.path_len == null || r.path_len < 0) { return false; }
+        if (r.path_len === 0) { return true; } // soused napřímo
+        var hops = splitPath(r.path, r.path_len, r.path_hash_size);
+        return hops.length === r.path_len && hops.length * hops[0].length / 2 <= 64 && hops[0].length / 2 <= 3;
+    }
+
     function routeReplyText(m) {
         if (m.dir !== 'in') { return null; }
         var c = S.convs[m.conv] || {};
@@ -1446,6 +1460,8 @@
                     (r.rssi != null ? '<span>RSSI <strong class="text-body">' + esc(r.rssi) + ' dBm</strong></span>' : '') +
                     (r.route_typename ? '<span class="ms-auto">' + esc(r.route_typename) + '</span>' : '') + '</div>' +
                     pathHtml(r.path, r.path_len, r.path_hash_size, m.dir === 'in' ? (m.sender || 'odesílatel') : 'ty', false, null, routes[i].picks) +
+                    (usablePath(m, r) ? '<div class="mt-1"><button type="button" class="btn btn-sm btn-outline-secondary py-0 btn-use-path" data-route="' + i + '">' +
+                        '<i class="bi bi-signpost-2 me-1"></i>Použít pro odesílání</button></div>' : '') +
                     '</div>';
             });
             html += '</div>';
@@ -1499,6 +1515,20 @@
                 }).fail(function (xhr) { toast(errText(xhr), 'danger'); });
             });
         }
+        $('#info-body').find('.btn-use-path').on('click', function () {
+            var r = m.rx[+$(this).data('route')], p = outPathFrom(r), $b = $(this);
+            var hops = p.path ? p.path.length / 2 / p.size : 0;
+            if (!confirm('Posílat zprávy kontaktu ' + (m.sender || '') + ' touto cestou (' + (hops ? hops + ' ' + (hops === 1 ? 'skok' : hops < 5 ? 'skoky' : 'skoků') : 'napřímo') +
+                ')?\n\nCesta je obrácená k cestě příchozí zprávy. Když na ní zprávy neprojdou, po 3 pokusech se zapomene a další jdou floodem.')) { return; }
+            $b.prop('disabled', true);
+            api('path_set', { pk: m.conv.slice(2), path: p.path, size: p.size }, 'POST')
+                .done(function (res) {
+                    toast('Trasa pro odesílání nastavena', 'success');
+                    if (res && res.conversations) { setConversations(res.conversations); }
+                    $b.html('<i class="bi bi-check2 me-1"></i>Nastaveno');
+                })
+                .fail(function (xhr) { toast(errText(xhr), 'danger'); $b.prop('disabled', false); });
+        });
         $('#btn-route-reply').on('click', function () {
             bootstrap.Modal.getOrCreateInstance('#info-modal').hide();
             routeReply(m);

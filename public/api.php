@@ -396,6 +396,25 @@ try {
             (new MessageStore(db()))->syncContacts($contacts);
             out(['ok' => true, 'conversations' => $api->conversations()]);
 
+        case 'POST path_set':
+            // ručně vybraná trasa (z cesty příchozí zprávy) – jednorázově: když na ní DM neuspějí,
+            // DmSender trasu resetuje a companion se naučí jinou
+            $pk12 = substr(strtolower((string) ($input['pk'] ?? '')), 0, 12);
+            if (!preg_match('/^[0-9a-f]{12}$/', $pk12)) {
+                out(['error' => 'Neplatný klíč'], 400);
+            }
+            [$path, $size] = Api::pathInput($input);
+            $ha = HaRest::fromConfig($cfg['ha']);
+            $cmd = 'change_contact_path(' . json_encode($pk12) . ', ' . json_encode($path) . ', path_hash_mode=' . ($size - 1) . ')';
+            $r = $ha->callService('meshcore', 'execute_command', ['command' => $cmd] + haEntry($cfg), true, 60);
+            if (isset($r['error'])) {
+                out(['error' => 'Trasu se nepodařilo nastavit: ' . $r['error']], 400);
+            }
+            db()->query('UPDATE contacts SET out_path_len = ? WHERE pubkey_prefix = ?', [intdiv(strlen($path), 2 * $size), $pk12]);
+            $contacts = $ha->callService('meshcore', 'get_contacts', haEntry($cfg), true);
+            (new MessageStore(db()))->syncContacts($contacts);
+            out(['ok' => true, 'conversations' => $api->conversations()]);
+
         case 'POST path_reset':
         case 'POST path_discover':
             session_write_close();

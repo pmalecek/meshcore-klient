@@ -531,6 +531,21 @@ final class Api
         return $out;
     }
 
+    /**
+     * Ručně vybraná trasa ke kontaktu z požadavku: hex hashe repeaterů v pořadí od nás ke kontaktu
+     * ("" = soused napřímo) a velikost hashe (1–3 B). Firmware unese nejvýš 64 B trasy.
+     * @return array{0:string,1:int}
+     */
+    public static function pathInput(array $input): array
+    {
+        $path = strtolower((string) ($input['path'] ?? ''));
+        $size = (int) ($input['size'] ?? 1);
+        if ($size < 1 || $size > 3 || !preg_match('/^[0-9a-f]*$/', $path) || strlen($path) % (2 * $size) !== 0 || strlen($path) > 128) {
+            throw new \InvalidArgumentException('Neplatná trasa');
+        }
+        return [$path, $size];
+    }
+
     public static function validConv(string $conv): bool
     {
         return (bool) preg_match('/^(c:\d{1,3}|d:[0-9a-f]{12})$/', $conv);
