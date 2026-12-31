@@ -346,6 +346,9 @@ body { overflow: hidden; }
 }
 .reaction-chip .cnt { font-size: .72rem; opacity: .8; }
 .reaction-chip.mine { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.reaction-chip.pending { opacity: .55; }
+.reaction-chip.failed { border-style: dashed; border-color: var(--bs-secondary-color); background: transparent; opacity: .6; }
+.reaction-chip.failed .emoji { filter: grayscale(1); }
 .reaction-line { justify-content: center; }
 .reaction-note { font-size: .75rem; color: var(--bs-secondary-color); padding: .1rem .5rem; }
 .react-btn { cursor: pointer; opacity: .55; }

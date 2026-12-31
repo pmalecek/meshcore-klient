@@ -473,19 +473,38 @@
         return m.sender || (c.kind === 'contact' ? c.name : '?');
     }
 
+    // stav vlastní reakce: ok (DM s ACK, kanál odeslaný), pending (čeká na ACK), failed (nedoručeno)
+    function reactState(r) {
+        if (r.status === 'failed') { return 'failed'; }
+        if (r.type === 'channel' || (r.conv && r.conv.charAt(0) === 'c')) { return r.status === 'queued' ? 'pending' : 'ok'; }
+        if (r.status === 'delivered' || r.ack) { return 'ok'; }
+        return unconfirmed(r) ? 'failed' : 'pending';
+    }
+
     function reactionChips(target, list) {
-        var groups = [], by = {};
+        var groups = [], by = {}, rank = { ok: 3, pending: 2, failed: 1 };
         list.forEach(function (r) {
             var e = r.reaction.emoji;
-            if (!by[e]) { by[e] = { emoji: e, names: [], mine: false, pending: false }; groups.push(by[e]); }
+            if (!by[e]) { by[e] = { emoji: e, names: [], mine: false, state: null }; groups.push(by[e]); }
             var n = reactorName(r);
             if (by[e].names.indexOf(n) < 0) { by[e].names.push(n); }
-            if (r.dir === 'out') { by[e].mine = true; }
+            if (r.dir === 'out') {
+                by[e].mine = true;
+                var st = reactState(r); // víc vlastních pokusů: platí ten nejlepší
+                if (!by[e].state || rank[st] > rank[by[e].state]) { by[e].state = st; }
+            }
         });
         var $w = $('<div class="reactions">');
         groups.forEach(function (g) {
+            var names = g.names.map(function (n) {
+                if (n !== 'ty' || !g.mine || g.state === 'ok') { return n; }
+                return g.state === 'pending' ? 'ty (odesílá se…)' : 'ty (nedoručeno – kliknutím zkusit znovu)';
+            });
+            var alone = g.names.length === 1; // jen vlastní reakce – stav je vidět na odznáčku
             $('<button type="button" class="reaction-chip">').toggleClass('mine', g.mine)
-                .attr('data-emoji', g.emoji).attr('title', g.names.join(', '))
+                .toggleClass('pending', g.mine && alone && g.state === 'pending')
+                .toggleClass('failed', g.mine && alone && g.state === 'failed')
+                .attr('data-emoji', g.emoji).attr('title', names.join(', '))
                 .append($('<span class="emoji">').text(g.emoji))
                 .append(g.names.length > 1 ? $('<span class="cnt">').text(g.names.length) : null)
                 .appendTo($w);
@@ -3950,8 +3969,12 @@
     var retryShown = 0;
     setInterval(function () {
         if (!S.current) { return; }
+        // + vlastní reakce, které po vypršení pokusů zešednou
         var n = 0;
-        $.each(S.messages, function (id, m) { if (showRetryButton(m)) { n++; } });
+        $.each(S.messages, function (id, m) {
+            if (showRetryButton(m)) { n++; }
+            if (m.reaction && m.dir === 'out' && reactState(m) === 'failed') { n += 1000; }
+        });
         if (n !== retryShown) {
             retryShown = n;
             renderMessages();
