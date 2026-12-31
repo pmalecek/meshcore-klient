@@ -135,6 +135,7 @@
             r[1].forEach(function (x) { if (x.k in D) { D[x.k] = x.v; } });
             D.settings = D.settings || { convs: {}, default_bg: null, retention: 0 };
             cleanup();
+            sorted(function () { return true; }).forEach(function (m) { reactIndex(m, false); });
         }).catch(function (e) { console.warn('IndexedDB nedostupná', e); }).then(function () {
             if (!SERVER) { return; }
             // přihlášený uživatel: v novém prohlížeči převzít poslední companion ze serveru
@@ -581,9 +582,11 @@
             author: signed ? signed.author : null, pk: pk, body: x.text,
             hops: x.pathLen === 255 ? null : (x.pathLen & 0x3F), snr: x.snr,
             ts: x.senderTimestamp ? Math.min(now(), x.senderTimestamp * 1000) : now(),
+            raw_ts: x.senderTimestamp || null,
             txt_type: x.txtType
         });
         if (c) { matchIncomingDirect(m, c.publicKey); }
+        reactIndex(m, true);
     }
 
     function onChannelMessage(x) {
@@ -597,6 +600,115 @@
             raw_ts: x.senderTimestamp
         });
         if (x.senderTimestamp) { matchIncomingChannel(m, x.text || '', x.senderTimestamp); }
+        reactIndex(m, true);
+    }
+
+    // ---------------------------------------------------------------- reakce
+    // Formát MeshCore One (jako src/Reactions.php): DM „emoji\notisk“, kanál „@[autor]emoji\notisk“.
+    // Otisk = SHA-256(text + čas odesílatele jako u32 LE), prvních 40 bitů v base32.
+    var REACT_ALPHA = '0123456789abcdefghjkmnpqrstvwxyz';
+
+    function reactHash(text, ts) {
+        var b = new TextEncoder().encode(text), d = new Uint8Array(b.length + 4);
+        d.set(b);
+        new DataView(d.buffer).setUint32(b.length, ts >>> 0, true);
+        return crypto.subtle.digest('SHA-256', d).then(function (h) {
+            h = new Uint8Array(h);
+            var bits = (((h[0] * 256 + h[1]) * 256 + h[2]) * 256 + h[3]) * 256 + h[4], out = '';
+            for (var i = 7; i >= 0; i--) { out += REACT_ALPHA.charAt(Math.floor(bits / Math.pow(32, i)) % 32); }
+            return out;
+        });
+    }
+
+    function reactHashText(body, channel) { return channel ? String(body).replace(/^[ \t]+|[ \t]+$/g, '') : String(body); }
+
+    function normHash(h) {
+        if (!/^[0-9A-TV-Za-tv-z]{8}$/.test(h)) { return null; }
+        return h.toLowerCase().replace(/o/g, '0').replace(/[il]/g, '1');
+    }
+
+    function isEmoji(e) {
+        if (!e || e.length > 32) { return false; }
+        if (window.Intl && Intl.Segmenter && Array.from(new Intl.Segmenter().segment(e)).length !== 1) { return false; }
+        var cps = Array.from(e), cp = cps[0].codePointAt(0);
+        if (cp > 0x238C) { return cp < 0xE0000; }
+        return cps.length > 1 && /[\uFE0F\u20E3\u200D]/.test(e);
+    }
+
+    function parseReaction(body, channel) {
+        body = String(body || '');
+        var n = body.lastIndexOf('\n');
+        if (n < 0 && channel && body.indexOf('@[') >= 0) { n = body.lastIndexOf(' '); }
+        if (n < 0) { return null; }
+        var hash = normHash(body.slice(n + 1)), head = body.slice(0, n), emoji, target;
+        if (!hash) { return null; }
+        if (!channel) {
+            return head.indexOf('@[') < 0 && isEmoji(head) ? { emoji: head, target: null, hash: hash } : null;
+        }
+        if (head.slice(0, 2) === '@[') {
+            var close = head.indexOf(']');
+            if (close < 0) { return null; }
+            target = head.slice(2, close); emoji = head.slice(close + 1);
+        } else {
+            var at = head.indexOf('@[');
+            if (at < 0 || head.slice(-1) !== ']') { return null; }
+            emoji = head.slice(0, at); target = head.slice(at + 2, -1);
+        }
+        return target && target.indexOf(']') < 0 && isEmoji(emoji) ? { emoji: emoji, target: target, hash: hash } : null;
+    }
+
+    // uložení bez odeslání na server (přepočtené údaje, které si každý prohlížeč spočítá sám)
+    function saveIndex(m, sync) {
+        if (sync) { saveMsg(m); return; }
+        m.upd = D.seq++;
+        store.put('messages', m);
+        notify();
+    }
+
+    /**
+     * Reakce u zprávy: rozpozná text reakce a připojí ji k původní zprávě, nebo spočítá otisk zprávy
+     * (u zpráv se známým časem odesílatele) a připojí k ní reakce, které dorazily dřív.
+     */
+    function reactIndex(m, sync) {
+        if (!m || !m.conv || m.conv.charAt(0) === 'r' || m.author || m.dup_of) { return; }
+        var channel = m.type === 'channel';
+        if (m.reaction === undefined) {
+            var r = parseReaction(m.body, channel);
+            m.reaction = r ? { emoji: r.emoji, target: r.target, of: null } : null;
+            m.reaction_hash = r ? r.hash : null;
+            if (r) {
+                var t = sorted(function (x) { return x.conv === m.conv && !x.reaction && !x.dup_of && x.react_hash === r.hash; }).pop();
+                if (t) { m.reaction.of = t.id; }
+                saveIndex(m, sync);
+                return;
+            }
+        }
+        // čas odesílatele: u odchozích i přijatých DM ho starší verze neukládala zvlášť, ale je to ts / 1000
+        var rawTs = m.raw_ts || (m.ts && (m.dir === 'out' || !channel) ? Math.floor(m.ts / 1000) : null);
+        if (m.reaction || m.react_hash || !rawTs || !m.body) { return; }
+        reactHash(reactHashText(m.body, channel), rawTs).then(function (h) {
+            m.react_hash = h;
+            m.react = m.dir === 'in';
+            saveIndex(m, sync);
+            sorted(function (x) { return x.conv === m.conv && x.reaction && !x.reaction.of && x.reaction_hash === h; }).forEach(function (x) {
+                x.reaction.of = m.id;
+                saveIndex(x, sync);
+            });
+        }).catch(function () {});
+    }
+
+    function react(p) {
+        var m = D.msgs[p.id], emoji = String(p.emoji || '');
+        if (!m) { throw err('Zpráva neexistuje'); }
+        if (m.dup_of && D.msgs[m.dup_of]) { m = D.msgs[m.dup_of]; }
+        if (!isEmoji(emoji)) { throw err('Neplatné emoji'); }
+        if (m.author) { throw err('Na zprávy v room serveru reagovat nejde'); }
+        if (m.reaction) { throw err('Na reakci reagovat nejde'); }
+        if (m.dir === 'out') { throw err('Na vlastní zprávy se nereaguje'); }
+        if (!m.react_hash) { throw err('U téhle zprávy neznám čas odeslání, takže na ni reagovat nejde (starší zpráva).'); }
+        var channel = m.type === 'channel';
+        if (channel && !m.sender) { throw err('Neznám autora zprávy'); }
+        return send({ conv: m.conv, text: (channel ? '@[' + m.sender + ']' : '') + emoji + '\n' + m.react_hash, raw: true });
     }
 
     // ---------------------------------------------------------------- odesílání
@@ -718,6 +830,7 @@
             sender: D.self ? D.self.name : null, pk: contact ? contact.pk : null, body: text,
             ts: now(), status: 'sent', repeaters: 0, ack: null
         };
+        m.raw_ts = Math.floor(m.ts / 1000); // stejná časová značka jde do companionu (sendDirect / sendChannel)
         var orig = p.resend_of ? D.msgs[p.resend_of] : null;
         if (orig && orig.conv === conv && orig.dir === 'out') {
             var root = orig.dup_of ? D.msgs[orig.dup_of] || orig : orig;
@@ -726,6 +839,7 @@
             saveMsg(root);
         }
         saveMsg(m);
+        reactIndex(m, true);
         if (number !== null) { cset.number_next = number + 1; D.settings.convs[conv] = cset; saveSettings(); }
         (parts[0] === 'c' ? sendChannel(m, +parts[1]) : sendDirect(m, contact)).catch(function (e) {
             m.status = 'failed'; m.error = e.message || 'Odeslání selhalo';
@@ -1323,6 +1437,7 @@
             return { ok: true };
         },
         'POST send': send,
+        'POST react': react,
         'POST message_delete': function (p) { return { deleted: deleteMessage(+p.id) }; },
         'POST conv_delete': function (p) {
             if (!validConv(p.conv)) { throw err('Neplatná konverzace'); }

@@ -23,7 +23,7 @@ Pokud se ti klient hodí, můžeš mě podpořit:
   - Nepřečtené zprávy, oblíbené, vyhledávání, zmínky `@[jméno]`, vizitky kontaktů.
   - Skrývání duplicitních zpráv.
   - Rychlé reakce (👍 ❤️ 😂 …) ve formátu aplikace MeshCore One: zobrazí se jako čipy pod zprávou a odesílat je jde
-    v DM i v kanálech v obou režimech (Home Assistant i meshcore-server).
+    v DM i v kanálech ve všech režimech (Home Assistant, meshcore-server i Bluetooth).
 - **Doručení DM:** 3 pokusy známou cestou, pak reset cesty a 3 pokusy floodem. Potvrzení přes ACK.
   „Odeslat znovu“ pošle u DM tutéž zprávu se stejným časem a dalším číslem pokusu (nové kolo 3 + 3),
   takže příjemce ji pozná jako opakování a pošle ACK – dodatečné vyžádání potvrzení. Platí pro zprávy
