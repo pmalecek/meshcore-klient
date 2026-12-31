@@ -543,7 +543,7 @@
     }
 
     function addIncoming(m) {
-        var orig = findDup(m.conv, m.sender, m.body, m.ts);
+        var orig = m.txt_type === 1 ? null : findDup(m.conv, m.sender, m.body, m.ts); // odpovědi CLI se opakují záměrně
         if (orig && Math.abs(orig.ts - m.ts) < 2000 && orig.body === m.body && m.type === 'channel' && orig.raw_ts === m.raw_ts) {
             // stejný paket znovu (např. po znovupřipojení) – nezakládat duplicitu
             return orig;
@@ -565,9 +565,13 @@
     function onContactMessage(x) {
         var pk = hex(x.pubKeyPrefix).slice(0, 12), c = contactByPk(pk);
         if (x.txtType === 1) {
-            // odpověď CLI repeateru (např. na vzdálený advert)
-            if (cliWaiters[pk]) { cliWaiters[pk](x.text); }
-            else { ui('toast', 'Odpověď uzlu ' + (c ? c.name : pk) + ': ' + x.text, 'secondary'); }
+            // odpověď CLI repeateru: čeká-li na ni vzdálená správa, předat jí; jinak (příkaz napsaný v chatu)
+            // ji uložit do chatu s uzlem jako běžnou příchozí zprávu
+            if (cliWaiters[pk]) { cliWaiters[pk](x.text); return; }
+            addIncoming({
+                conv: 'd:' + pk, type: 'direct', sender: c ? c.name : pk, pk: pk, body: x.text || '',
+                hops: x.pathLen === 255 ? null : (x.pathLen & 0x3F), snr: x.snr, ts: now(), txt_type: 1
+            });
             return;
         }
         var signed = x.txtType === 2 && lastSigned && lastSigned.pk === pk ? lastSigned : null, author = null;
